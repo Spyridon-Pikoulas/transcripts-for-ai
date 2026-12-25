@@ -1,0 +1,1058 @@
+{
+  "name": "Track mentions in YouTube captions with Google Sheets",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 9,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "id": "883efeac-94b6-49ec-bd22-000000000001",
+      "name": "Every day",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "width": 660,
+        "height": 210,
+        "content": "## YouTube mentions → Google Sheets\n1. Create **Runs** and **Mentions** tabs with the guide’s headers.\n2. Edit **Settings**. Connect Google Sheets and Apify credentials.\n3. Test manually before publishing. **watch** starts a paid run each time.\n4. To reread a run, select **recover** and paste its ID in **Settings**."
+      },
+      "id": "883efeac-94b6-49ec-bd22-000000000002",
+      "name": "Before you begin",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -280
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Edit these values. Watch starts a paid run. Recover only reads Apify.\nconst mode = 'disabled';\nconst sheetId = '';\nconst recoverRunId = '';\nconst channels = [];\nconst keywords = [];\nconst memory = '';\nconst depth = 3;\nconst maxUsd = 0.02;\n\nif (!['watch', 'recover'].includes(mode)) throw new Error('Choose watch or recover in Settings.');\nif (typeof sheetId !== 'string' || !/^[a-zA-Z0-9_-]{20,100}$/.test(sheetId)) throw new Error('Enter the spreadsheet ID.');\nif (mode === 'recover') {\n  if (typeof recoverRunId !== 'string' || !/^[a-zA-Z0-9]{17}$/.test(recoverRunId)) throw new Error('Enter the 17-character Apify run ID.');\n  return [{ json: { mode, sheetId, recoverRunId } }];\n}\nif (recoverRunId !== '') throw new Error('Use recover for existing runs. Clear recoverRunId before starting a new watch.');\nif (!Array.isArray(channels) || !channels.length || channels.length > 10 || !Array.from(channels).every(c => typeof c === 'string' && /^@[a-zA-Z0-9._-]{1,30}$/.test(c))\n    || new Set(channels.map(c => c.toLowerCase())).size !== channels.length) throw new Error('Use 1–10 distinct @handles.');\nif (!Number.isInteger(depth) || depth < 1 || depth > 10 || channels.length * depth > 25) throw new Error('Set depth to 1–10 and keep channels × depth at 25 or less.');\nif (!Array.isArray(keywords) || !keywords.length || keywords.length > 20 || !Array.from(keywords).every(k => typeof k === 'string' && k.trim() && Array.from(k).length <= 120)) throw new Error('Enter 1–20 phrases of 1–120 characters each.');\nif (typeof memory !== 'string' || !/^[a-zA-Z0-9_-]{1,60}$/.test(memory)) throw new Error('Set a unique memory name with 1–60 letters, digits, underscores or hyphens.');\nif (!Number.isFinite(maxUsd) || maxUsd < 0.001 || maxUsd > 1 || Number(maxUsd.toFixed(5)) !== maxUsd) throw new Error('Set a USD limit between 0.001 and 1 with up to 5 decimals.');\n\nreturn [{ json: { sheetId, mode, cap: maxUsd.toFixed(5), input: {\n  videos: [], channels, keywords, keywordContext: true, maxVideosPerSource: depth,\n  onlyNew: true, memory, reuseDays: 7, speechToText: false, markdown: false\n} } }];"
+      },
+      "id": "883efeac-94b6-49ec-bd22-000000000003",
+      "name": "Settings",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://sheets.googleapis.com/v4/spreadsheets/{{ $json.sheetId }}/values:batchGet?ranges=Runs!1:1&ranges=Mentions!1:1",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSheetsOAuth2Api",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 80000
+        }
+      },
+      "id": "883efeac-94b6-49ec-bd22-000000000004",
+      "name": "Read headers",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        0
+      ],
+      "retryOnFail": false
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const expected = [[\"runId\",\"state\",\"checkedAt\",\"transcripts\",\"matches\",\"errors\",\"note\",\"console\"], [\"key\",\"channel\",\"title\",\"keyword\",\"start\",\"end\",\"before\",\"quote\",\"after\",\"link\",\"videoId\",\"runId\"]];\nconst result = $input.first().json;\nconst headers = result.body?.valueRanges?.map(tab => tab.values?.[0]);\nif (result.statusCode !== 200 || JSON.stringify(headers) !== JSON.stringify(expected)) {\n  throw new Error('Check the Runs and Mentions headers against the guide. No Apify request sent.');\n}\nreturn [{ json: $('Settings').first().json }];"
+      },
+      "id": "883efeac-94b6-49ec-bd22-000000000005",
+      "name": "Plan",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "883efeac-94b6-49ec-bd22-000000000006",
+              "leftValue": "={{ $json.mode === 'watch' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "883efeac-94b6-49ec-bd22-000000000007",
+      "name": "New watch?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.apify.com/v2/actors/S6eODdgHDMJhAIxeh/runs?build=0.1.58&memory=256&maxTotalChargeUsd={{ $json.cap }}&restartOnError=false",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.input }}",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 80000
+        }
+      },
+      "id": "883efeac-94b6-49ec-bd22-000000000008",
+      "name": "Start once",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        -120
+      ],
+      "retryOnFail": false,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const plan = $('Plan').first().json;\nconst result = $input.first().json;\nconst id = plan.mode === 'recover' ? plan.recoverRunId : result.body?.data?.id;\nconst known = typeof id === 'string' && /^[a-zA-Z0-9]{17}$/.test(id);\nreturn [{ json: {\n  runId: known ? id : 'unknown-' + $execution.id,\n  state: known ? 'pending' : 'start unconfirmed',\n  checkedAt: new Date().toISOString(), transcripts: '', matches: '', errors: '',\n  note: known ? 'If interrupted, recover by run ID.' : 'Check Apify Console before starting again. No run ID returned.',\n  console: known ? 'https://console.apify.com/actors/runs/' + id : 'https://console.apify.com/actors/runs'\n} }];"
+      },
+      "id": "883efeac-94b6-49ec-bd22-000000000009",
+      "name": "Receipt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "sheet",
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Settings').first().json.sheetId }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Runs"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "runId"
+          ],
+          "schema": [
+            {
+              "id": "runId",
+              "displayName": "runId",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "state",
+              "displayName": "state",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "checkedAt",
+              "displayName": "checkedAt",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "transcripts",
+              "displayName": "transcripts",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "matches",
+              "displayName": "matches",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "errors",
+              "displayName": "errors",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "note",
+              "displayName": "note",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "console",
+              "displayName": "console",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {
+          "cellFormat": "RAW",
+          "handlingExtraData": "error",
+          "useAppend": true
+        }
+      },
+      "id": "883efeac-94b6-49ec-bd22-000000000010",
+      "name": "Save run ID",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1540,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "883efeac-94b6-49ec-bd22-000000000011",
+              "leftValue": "={{ $json.state === 'pending' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "883efeac-94b6-49ec-bd22-000000000012",
+      "name": "Run ID known?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1760,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.apify.com/v2/actor-runs/{{ $('Receipt').first().json.runId }}?waitForFinish=60",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 80000
+        }
+      },
+      "id": "883efeac-94b6-49ec-bd22-000000000013",
+      "name": "Read run",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1980,
+        0
+      ],
+      "retryOnFail": false,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "883efeac-94b6-49ec-bd22-000000000014",
+              "leftValue": "={{ $runIndex < 2 && $json.statusCode === 200 && ['READY','RUNNING','TIMING-OUT','ABORTING'].includes($json.body?.data?.status) }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "883efeac-94b6-49ec-bd22-000000000015",
+      "name": "Still running?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2200,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const receipt = $('Receipt').first().json;\nconst response = $input.first().json;\nconst run = response.body?.data;\nlet state = 'read failed', note = 'Check the run ID and permissions. Recover by ID.', dataset = '';\nif (response.statusCode === 200 && run?.id === receipt.runId && run.actId === 'S6eODdgHDMJhAIxeh') {\n  if (['READY', 'RUNNING', 'TIMING-OUT', 'ABORTING'].includes(run.status)) {\n    state = 'pending';\n    note = 'Run still active. Recover by ID after it finishes.';\n  } else if (['SUCCEEDED', 'FAILED', 'TIMED-OUT', 'ABORTED'].includes(run.status)) {\n    state = run.status === 'SUCCEEDED' ? 'finished' : 'failed';\n    note = run.status + ' ' + (run.statusMessage || '');\n    if (typeof run.defaultDatasetId === 'string' && /^[a-zA-Z0-9]{17}$/.test(run.defaultDatasetId)) {\n      dataset = run.defaultDatasetId;\n    } else {\n      if (state === 'finished') state = 'read failed';\n      note += ' No output dataset ID.';\n    }\n  }\n}\nreturn [{ json: { log: { ...receipt, state, note }, dataset } }];"
+      },
+      "id": "883efeac-94b6-49ec-bd22-000000000016",
+      "name": "Run status",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2420,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "883efeac-94b6-49ec-bd22-000000000017",
+              "leftValue": "={{ !!$json.dataset }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "883efeac-94b6-49ec-bd22-000000000018",
+      "name": "Has dataset?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2640,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.apify.com/v2/datasets/{{ $json.dataset }}/items?limit=101&fields=videoId,title,channel,keywordMentionCount,keywordMentions,keywordMentionsTruncated,error,source,billingStatus,isComplete",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 80000
+        }
+      },
+      "id": "883efeac-94b6-49ec-bd22-000000000019",
+      "name": "Read results",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2860,
+        20
+      ],
+      "retryOnFail": false,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const { log: run, dataset } = $('Run status').first().json;\nconst log = { ...run };\nconst response = $input.first().json;\nconst matches = new Map();\n// Sheets writes are RAW. Also guard leading formula characters on later exports.\nfunction cell(value) {\n  const text = String(value ?? '').replace(/[\\u0000-\\u001f\\u007f]/g, ' ').slice(0, 2000);\n  return /^[\\s\\u200b-\\u200f\\u2060\\ufeff]*[=+\\-@＝＋－＠]/u.test(text) ? \"'\" + text : text;\n}\nif (dataset && (response.statusCode !== 200 || !Array.isArray(response.body))) {\n  if (log.state !== 'failed') log.state = 'read failed';\n  log.note += ' Could not read results. Recover by ID.';\n} else if (dataset) {\n  let transcripts = 0;\n  const problems = [];\n  const rows = response.body;\n  if (rows.length > 100) problems.push('Unexpected large dataset. Inspect the run.');\n  for (const row of rows.slice(0, 100)) {\n    const vid = row?.videoId;\n    if (row?.error || typeof vid !== 'string' || !/^[\\w-]{11}$/.test(vid) || !Array.isArray(row.keywordMentions)) {\n      problems.push((row?.source || vid || 'Row') + ' - ' + (row?.error || 'Missing mention data'));\n      continue;\n    }\n    transcripts++;\n    if (row.keywordMentionsTruncated || row.keywordMentions.length > 100) problems.push(vid + ' - more than 100 matches');\n    if (row.keywordMentionCount !== row.keywordMentions.length || row.billingStatus || row.isComplete === false) {\n      problems.push(vid + ' - check delivery and billing');\n    }\n    for (const hit of row.keywordMentions.slice(0, 100)) {\n      if (!Number.isFinite(hit?.start) || hit.start < 0 || !Number.isFinite(hit.end) || hit.end < hit.start\n          || typeof hit.keyword !== 'string' || !hit.keyword || !hit.text) {\n        problems.push(vid + ' - invalid match');\n        continue;\n      }\n      const key = 'yt:' + vid + ':' + hit.start + ':' + hit.keyword;\n      if (matches.has(key)) continue;\n      matches.set(key, {\n        key: cell(key), channel: cell(row.channel), title: cell(row.title), keyword: cell(hit.keyword),\n        start: hit.start, end: hit.end, before: cell(hit.before), quote: cell(hit.text), after: cell(hit.after),\n        link: 'https://www.youtube.com/watch?v=' + vid + '&t=' + Math.floor(hit.start) + 's',\n        videoId: cell(vid), runId: log.runId\n      });\n    }\n  }\n  const clean = /^SUCCEEDED (\\d+) transcripts?(?: \\(\\d+ from earlier runs, free\\))?, 0 videos without\\.$/.exec(log.note);\n  if (log.state === 'finished') {\n    if (!clean || Number(clean[1]) !== transcripts || problems.length) log.state = 'incomplete';\n    else log.state = matches.size ? 'matches' : transcripts ? 'no matches' : 'quiet';\n  }\n  log.transcripts = transcripts;\n  log.matches = matches.size;\n  log.errors = problems.length;\n  if (problems.length) log.note += ' ' + problems.slice(0, 5).join(' | ');\n}\nlog.note = cell(log.note);\nreturn [{ json: { log, matches: [...matches.values()] } }];"
+      },
+      "id": "883efeac-94b6-49ec-bd22-000000000020",
+      "name": "Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3080,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "883efeac-94b6-49ec-bd22-000000000021",
+              "leftValue": "={{ $json.matches.length > 0 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "883efeac-94b6-49ec-bd22-000000000022",
+      "name": "Has mentions?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3300,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "return $input.first().json.matches.map(json => ({ json }));"
+      },
+      "id": "883efeac-94b6-49ec-bd22-000000000023",
+      "name": "One row per mention",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3520,
+        20
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "sheet",
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Settings').first().json.sheetId }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Mentions"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "key"
+          ],
+          "schema": [
+            {
+              "id": "key",
+              "displayName": "key",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "channel",
+              "displayName": "channel",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "title",
+              "displayName": "title",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "keyword",
+              "displayName": "keyword",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "start",
+              "displayName": "start",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "end",
+              "displayName": "end",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "before",
+              "displayName": "before",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "quote",
+              "displayName": "quote",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "after",
+              "displayName": "after",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "link",
+              "displayName": "link",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "videoId",
+              "displayName": "videoId",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "runId",
+              "displayName": "runId",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {
+          "cellFormat": "RAW",
+          "handlingExtraData": "error",
+          "useAppend": true
+        }
+      },
+      "id": "883efeac-94b6-49ec-bd22-000000000024",
+      "name": "Save mentions",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        3740,
+        20
+      ],
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const { log, matches } = $('Report').first().json;\nconst result = { ...log, checkedAt: new Date().toISOString() };\nconst saved = new Set($input.all().filter(item => !item.error && !item.json.error).map(item => item.json.key));\nif (matches.some(row => !saved.has(row.key))) {\n  result.state = 'write failed';\n  result.note = 'Check Mentions and recover by ID. ' + log.note;\n}\nreturn [{ json: result }];"
+      },
+      "id": "883efeac-94b6-49ec-bd22-000000000025",
+      "name": "Close log",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3960,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "sheet",
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Settings').first().json.sheetId }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Runs"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "runId"
+          ],
+          "schema": [
+            {
+              "id": "runId",
+              "displayName": "runId",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "state",
+              "displayName": "state",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "checkedAt",
+              "displayName": "checkedAt",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "transcripts",
+              "displayName": "transcripts",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "matches",
+              "displayName": "matches",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "errors",
+              "displayName": "errors",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "note",
+              "displayName": "note",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "console",
+              "displayName": "console",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {
+          "cellFormat": "RAW",
+          "handlingExtraData": "error",
+          "useAppend": true
+        }
+      },
+      "id": "883efeac-94b6-49ec-bd22-000000000026",
+      "name": "Save outcome",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        4180,
+        160
+      ]
+    }
+  ],
+  "connections": {
+    "Every day": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings": {
+      "main": [
+        [
+          {
+            "node": "Read headers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read headers": {
+      "main": [
+        [
+          {
+            "node": "Plan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan": {
+      "main": [
+        [
+          {
+            "node": "New watch?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "New watch?": {
+      "main": [
+        [
+          {
+            "node": "Start once",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Receipt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start once": {
+      "main": [
+        [
+          {
+            "node": "Receipt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Receipt": {
+      "main": [
+        [
+          {
+            "node": "Save run ID",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save run ID": {
+      "main": [
+        [
+          {
+            "node": "Run ID known?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run ID known?": {
+      "main": [
+        [
+          {
+            "node": "Read run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read run": {
+      "main": [
+        [
+          {
+            "node": "Still running?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Still running?": {
+      "main": [
+        [
+          {
+            "node": "Read run",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Run status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run status": {
+      "main": [
+        [
+          {
+            "node": "Has dataset?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has dataset?": {
+      "main": [
+        [
+          {
+            "node": "Read results",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read results": {
+      "main": [
+        [
+          {
+            "node": "Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Report": {
+      "main": [
+        [
+          {
+            "node": "Has mentions?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has mentions?": {
+      "main": [
+        [
+          {
+            "node": "One row per mention",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Close log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One row per mention": {
+      "main": [
+        [
+          {
+            "node": "Save mentions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save mentions": {
+      "main": [
+        [
+          {
+            "node": "Close log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Close log": {
+      "main": [
+        [
+          {
+            "node": "Save outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC",
+    "saveExecutionProgress": true
+  },
+  "pinData": {}
+}
